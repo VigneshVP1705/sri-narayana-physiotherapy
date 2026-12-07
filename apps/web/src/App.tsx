@@ -1,5 +1,5 @@
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
-import HomePage from "./pages/Home/HomePage";
+
 import BookingPage from "./pages/Booking/BookingPage";
 
 import AdminLoginPage from "./pages/Admin/AdminLoginPage";
@@ -10,6 +10,7 @@ import AdminAvailabilityPage from "./pages/Admin/AdminAvailabilityPage";
 import ProtectedRoute from "./components/auth/ProtectedRoute";
 import AdminLayout from "./layouts/AdminLayout";
 import AdminCalendarPage from "./pages/Admin/AdminCalendarPage";
+import HomePage from "./pages/Home/HomePage";
 function App() {
   return (
     <BrowserRouter>
