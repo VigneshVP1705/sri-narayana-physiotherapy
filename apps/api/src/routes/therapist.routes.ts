@@ -216,4 +216,31 @@ router.get(
 );
 
 
+// GET ACTIVE THERAPISTS FOR PUBLIC BOOKING
+router.get("/public", async (_req, res) => {
+  try {
+    const result = await pool.query(
+      `SELECT
+         id,
+         full_name,
+         specialization
+       FROM public.therapists
+       WHERE is_active = TRUE
+       ORDER BY full_name ASC`,
+    );
+
+    return res.status(200).json({
+      success: true,
+      data: result.rows,
+    });
+  } catch (error) {
+    console.error("Fetching public therapists failed:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to fetch available therapists",
+    });
+  }
+});
+
 export default router;

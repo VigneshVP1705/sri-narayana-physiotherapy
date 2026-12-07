@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useRef, useState, useEffect } from "react";
 import type { FormEvent } from "react";
 import {
   AlertCircle,
@@ -12,6 +12,8 @@ import {
 import {
   createBooking,
   getAvailableSlots,
+  getPublicTherapists,
+  type PublicTherapist,
   type AvailableSlot,
 } from "../../services/api";
 import BookingHeader from "../../components/booking/BookingHeader";
@@ -57,7 +59,10 @@ function BookingPage() {
   const [submitError, setSubmitError] = useState("");
   const [errors, setErrors] = useState<BookingErrors>({});
   const [booking, setBooking] = useState<SubmittedBooking | null>(null);
-
+  const [therapists, setTherapists] = useState<PublicTherapist[]>([]);
+  const [selectedTherapistId, setSelectedTherapistId] = useState("");
+  const [loadingTherapists, setLoadingTherapists] = useState(true);
+  const [therapistError, setTherapistError] = useState("");
   const setFieldError = (field: BookingField, message?: string) =>
     setErrors((previous) => ({ ...previous, [field]: message }));
 
@@ -70,13 +75,52 @@ function BookingPage() {
     setFieldError(field, validateField(field, form, selectedSlot));
   };
 
+  useEffect(() => {
+    let isMounted = true;
+
+    async function loadTherapists() {
+      try {
+        setLoadingTherapists(true);
+        setTherapistError("");
+
+        const data = await getPublicTherapists();
+
+        if (isMounted) {
+          setTherapists(data);
+        }
+      } catch (error) {
+        if (isMounted) {
+          setTherapistError(
+            error instanceof Error
+              ? error.message
+              : "Unable to load therapists.",
+          );
+        }
+      } finally {
+        if (isMounted) {
+          setLoadingTherapists(false);
+        }
+      }
+    }
+
+    loadTherapists();
+
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
   async function handleDateChange(date: string) {
     // Invalidate any previous request so an older response
     // cannot overwrite the latest selected date.
     const requestId = ++slotRequestId.current;
 
     setForm((previous) => ({ ...previous, date }));
-    setErrors((previous) => ({ ...previous, date: undefined, slot: undefined }));
+    setErrors((previous) => ({
+      ...previous,
+      date: undefined,
+      slot: undefined,
+    }));
 
     setSelectedSlot("");
     setSlots([]);
@@ -101,7 +145,7 @@ function BookingPage() {
       setSlotError(
         error instanceof Error
           ? error.message
-          : "Unable to load appointment times."
+          : "Unable to load appointment times.",
       );
     } finally {
       if (requestId === slotRequestId.current) {
@@ -128,7 +172,7 @@ function BookingPage() {
       setSubmitError(
         firstInvalid === "slot" && Object.keys(validationErrors).length === 1
           ? "Please select an available appointment time."
-          : "Please review the highlighted fields and try again."
+          : "Please review the highlighted fields and try again.",
       );
       const target = document.getElementById(fieldIds[firstInvalid]);
       target?.focus();
@@ -150,13 +194,12 @@ function BookingPage() {
           appointment_time: selectedSlot,
           reason: [
             `Treatment: ${form.treatment}`,
-            form.notes.trim()
-              ? `Additional notes: ${form.notes.trim()}`
-              : "",
+            form.notes.trim() ? `Additional notes: ${form.notes.trim()}` : "",
           ]
             .filter(Boolean)
             .join(". "),
           duration_minutes: SESSION_MINUTES,
+          therapist_id: selectedTherapistId || null,
         },
       });
 
@@ -170,7 +213,7 @@ function BookingPage() {
       setSubmitError(
         error instanceof Error
           ? error.message
-          : "We couldn't submit your booking. Please try again."
+          : "We couldn't submit your booking. Please try again.",
       );
     } finally {
       setSubmitting(false);
@@ -218,11 +261,17 @@ function BookingPage() {
                             maxLength={NAME_MAX_LENGTH}
                             autoComplete="name"
                             value={form.patientName}
-                            onChange={(e) => updateField("patientName", e.target.value)}
+                            onChange={(e) =>
+                              updateField("patientName", e.target.value)
+                            }
                             onBlur={() => validateOnBlur("patientName")}
                             placeholder="Patient's full name"
                             aria-invalid={Boolean(errors.patientName)}
-                            aria-describedby={describedBy(fieldIds.patientName, undefined, errors.patientName)}
+                            aria-describedby={describedBy(
+                              fieldIds.patientName,
+                              undefined,
+                              errors.patientName,
+                            )}
                             className={fieldClass(Boolean(errors.patientName))}
                           />
                         </FormField>
@@ -244,12 +293,19 @@ function BookingPage() {
                             autoComplete="tel-national"
                             value={form.phone}
                             onChange={(e) =>
-                              updateField("phone", e.target.value.replace(/\D/g, "").slice(0, 10))
+                              updateField(
+                                "phone",
+                                e.target.value.replace(/\D/g, "").slice(0, 10),
+                              )
                             }
                             onBlur={() => validateOnBlur("phone")}
                             placeholder="10-digit mobile number"
                             aria-invalid={Boolean(errors.phone)}
-                            aria-describedby={describedBy(fieldIds.phone, "hint", errors.phone)}
+                            aria-describedby={describedBy(
+                              fieldIds.phone,
+                              "hint",
+                              errors.phone,
+                            )}
                             className={fieldClass(Boolean(errors.phone))}
                           />
                         </FormField>
@@ -266,11 +322,17 @@ function BookingPage() {
                             type="email"
                             autoComplete="email"
                             value={form.email}
-                            onChange={(e) => updateField("email", e.target.value)}
+                            onChange={(e) =>
+                              updateField("email", e.target.value)
+                            }
                             onBlur={() => validateOnBlur("email")}
                             placeholder="name@example.com"
                             aria-invalid={Boolean(errors.email)}
-                            aria-describedby={describedBy(fieldIds.email, "hint", errors.email)}
+                            aria-describedby={describedBy(
+                              fieldIds.email,
+                              "hint",
+                              errors.email,
+                            )}
                             className={fieldClass(Boolean(errors.email))}
                           />
                         </FormField>
@@ -293,10 +355,16 @@ function BookingPage() {
                           id={fieldIds.treatment}
                           required
                           value={form.treatment}
-                          onChange={(e) => updateField("treatment", e.target.value)}
+                          onChange={(e) =>
+                            updateField("treatment", e.target.value)
+                          }
                           onBlur={() => validateOnBlur("treatment")}
                           aria-invalid={Boolean(errors.treatment)}
-                          aria-describedby={describedBy(fieldIds.treatment, undefined, errors.treatment)}
+                          aria-describedby={describedBy(
+                            fieldIds.treatment,
+                            undefined,
+                            errors.treatment,
+                          )}
                           className={fieldClass(Boolean(errors.treatment))}
                         >
                           <option value="">Select a treatment</option>
@@ -332,7 +400,11 @@ function BookingPage() {
                             onChange={(e) => handleDateChange(e.target.value)}
                             onBlur={() => validateOnBlur("date")}
                             aria-invalid={Boolean(errors.date)}
-                            aria-describedby={describedBy(fieldIds.date, undefined, errors.date)}
+                            aria-describedby={describedBy(
+                              fieldIds.date,
+                              undefined,
+                              errors.date,
+                            )}
                             className={fieldClass(Boolean(errors.date))}
                           />
                         </FormField>
@@ -348,6 +420,47 @@ function BookingPage() {
                           onSelect={handleSlotSelect}
                           onRetry={() => handleDateChange(form.date)}
                         />
+
+                        <FormField
+                          id="booking-therapist"
+                          label="Preferred therapist"
+                          optional
+                          hint="Choose a preferred therapist, or leave this blank for the clinic to assign one."
+                        >
+                          <select
+                            id="booking-therapist"
+                            value={selectedTherapistId}
+                            onChange={(event) =>
+                              setSelectedTherapistId(event.target.value)
+                            }
+                            className={fieldClass(false)}
+                            disabled={
+                              loadingTherapists || therapists.length === 0
+                            }
+                          >
+                            <option value="">
+                              {loadingTherapists
+                                ? "Loading therapists..."
+                                : "No preference"}
+                            </option>
+
+                            {therapists.map((therapist) => (
+                              <option key={therapist.id} value={therapist.id}>
+                                {therapist.full_name}
+                                {therapist.specialization
+                                  ? ` — ${therapist.specialization}`
+                                  : ""}
+                              </option>
+                            ))}
+                          </select>
+                        </FormField>
+
+                        {therapistError && (
+                          <p className="text-sm text-amber-600">
+                            Unable to load therapists. You can still book
+                            without choosing one.
+                          </p>
+                        )}
                       </div>
                     </FormSection>
 
@@ -389,7 +502,11 @@ function BookingPage() {
                       role="alert"
                       className="mt-2 flex items-start gap-3 rounded-xl border border-brand/20 bg-brand-soft p-4 text-sm text-brand-strong"
                     >
-                      <AlertCircle size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
+                      <AlertCircle
+                        size={18}
+                        className="mt-0.5 shrink-0"
+                        aria-hidden="true"
+                      />
                       {submitError}
                     </div>
                   )}
@@ -402,7 +519,11 @@ function BookingPage() {
                   >
                     {submitting ? (
                       <>
-                        <LoaderCircle size={18} className="animate-spin" aria-hidden="true" />
+                        <LoaderCircle
+                          size={18}
+                          className="animate-spin"
+                          aria-hidden="true"
+                        />
                         Submitting your request…
                       </>
                     ) : (
@@ -420,7 +541,8 @@ function BookingPage() {
                     {!selectedSlot && !submitting
                       ? "Select an available time to continue. "
                       : ""}
-                    Your appointment remains pending until the clinic confirms it.
+                    Your appointment remains pending until the clinic confirms
+                    it.
                   </p>
                 </form>
 

@@ -28,6 +28,7 @@ export interface CreateBookingPayload {
     appointment_time: string;
     reason: string;
     duration_minutes: number;
+    therapist_id?: string | null;
   };
 }
 
@@ -281,6 +282,21 @@ export async function getTherapists(
       },
     },
   );
+
+  return response.data;
+}
+
+export interface PublicTherapist {
+  id: string;
+  full_name: string;
+  specialization: string | null;
+}
+
+export async function getPublicTherapists(): Promise<PublicTherapist[]> {
+  const response = await request<{
+    success: boolean;
+    data: PublicTherapist[];
+  }>("/therapists/public");
 
   return response.data;
 }
