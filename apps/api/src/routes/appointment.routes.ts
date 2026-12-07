@@ -4,6 +4,7 @@ import { createAppointmentSchema } from "../schemas/appointment.schema.js";
 import { appointmentStatusSchema } from "../schemas/appointment-status.schema.js";
 import { rescheduleRequestSchema } from "../schemas/reschedule.schema.js";
 import { rescheduleReviewSchema } from "../schemas/reschedule-review.schema.js";
+
 import {
   authenticateStaff,
   requireAdmin,
@@ -14,7 +15,7 @@ import {
   authenticateBookingToken,
   type BookingAccess,
 } from "../middleware/booking-token.middleware.js";
-import sendAppointmentConfirmationEmail from "../services/email.service.js";
+import sendAppointmentConfirmationEmail, {sendNewAppointmentNotificationEmail} from "../services/email.service.js";
 import { z } from "zod";
 
 const router = Router();
@@ -100,66 +101,79 @@ router.post("/book", async (req, res) => {
     // 2. Find and lock one eligible therapist.
     // SKIP LOCKED prevents concurrent booking transactions
     // from selecting the same therapist simultaneously.
-    const therapistResult = await client.query(
-      `SELECT
-         t.id,
-         t.full_name
-       FROM public.therapists t
-       WHERE t.is_active = TRUE
+    // 2. Assign a therapist only if the patient selected one.
+    let therapist: {
+      id: string;
+      full_name: string;
+    } | null = null;
 
-         AND EXISTS (
-           SELECT 1
-           FROM public.therapist_availability av
-           WHERE av.therapist_id = t.id
-             AND av.day_of_week =
-                 EXTRACT(DOW FROM $1::date)::int
-             AND av.is_available = TRUE
-             AND av.start_time <= $2::time
-             AND av.end_time >= (
-               $2::time + ($3 * INTERVAL '1 minute')
-             )
-         )
+    const requestedTherapistId = appointment.therapist_id ?? null;
 
-         AND NOT EXISTS (
-           SELECT 1
-           FROM public.appointments a
-           WHERE a.therapist_id = t.id
-             AND a.appointment_date = $1
-             AND a.status IN (
-               'pending',
-               'confirmed',
-               'cancellation_requested'
-             )
-             AND $2::time <
-                 a.appointment_time +
-                 (a.duration_minutes * INTERVAL '1 minute')
-             AND (
-               $2::time + ($3 * INTERVAL '1 minute')
-             ) > a.appointment_time
-         )
+    if (requestedTherapistId) {
+      const therapistResult = await client.query(
+        `SELECT
+       t.id,
+       t.full_name
+     FROM public.therapists t
+     WHERE t.id = $4
+       AND t.is_active = TRUE
 
-       ORDER BY t.id
-       LIMIT 1
-       FOR UPDATE OF t SKIP LOCKED`,
-      [
-        appointment.appointment_date,
-        appointment.appointment_time,
-        appointment.duration_minutes,
-      ],
-    );
+       AND EXISTS (
+         SELECT 1
+         FROM public.therapist_availability av
+         WHERE av.therapist_id = t.id
+           AND av.day_of_week =
+               EXTRACT(DOW FROM $1::date)::int
+           AND av.is_available = TRUE
+           AND av.start_time <= $2::time
+           AND av.end_time >= (
+             $2::time + ($3 * INTERVAL '1 minute')
+           )
+       )
 
-    if (therapistResult.rowCount === 0) {
-      await client.query("ROLLBACK");
-      transactionStarted = false;
+       AND NOT EXISTS (
+         SELECT 1
+         FROM public.appointments a
+         WHERE a.therapist_id = t.id
+           AND a.appointment_date = $1
+           AND a.status IN (
+             'pending',
+             'confirmed',
+             'cancellation_requested'
+           )
+           AND $2::time <
+               a.appointment_time +
+               (a.duration_minutes * INTERVAL '1 minute')
+           AND (
+             $2::time + ($3 * INTERVAL '1 minute')
+           ) > a.appointment_time
+       )
 
-      return res.status(409).json({
-        success: false,
-        message:
-          "This appointment slot is no longer available. Please select another time.",
-      });
+     LIMIT 1
+     FOR UPDATE OF t SKIP LOCKED`,
+        [
+          appointment.appointment_date,
+          appointment.appointment_time,
+          appointment.duration_minutes,
+          requestedTherapistId,
+        ],
+      );
+
+      if (therapistResult.rowCount === 0) {
+        await client.query("ROLLBACK");
+        transactionStarted = false;
+
+        return res.status(409).json({
+          success: false,
+          message:
+            "The selected therapist is not available for this appointment slot.",
+        });
+      }
+
+      therapist = therapistResult.rows[0];
     }
 
-    const therapist = therapistResult.rows[0];
+   
 
     // 3. Create patient.
     const patientResult = await client.query(
@@ -195,7 +209,7 @@ router.post("/book", async (req, res) => {
          created_at`,
       [
         patientId,
-        therapist.id,
+        therapist?.id ?? null,
         appointment.appointment_date,
         appointment.appointment_time,
         appointment.reason || null,
@@ -220,12 +234,30 @@ router.post("/book", async (req, res) => {
     await client.query("COMMIT");
     transactionStarted = false;
 
+    // 8. Notify the clinic about the new appointment request.
+try {
+  await sendNewAppointmentNotificationEmail({
+    patientName: patient.full_name,
+    patientEmail: patient.email || "Not provided",
+    appointmentDate: createdAppointment.appointment_date,
+    appointmentTime: createdAppointment.appointment_time,
+    reason: createdAppointment.reason,
+    therapistName: therapist?.full_name ?? null,
+  });
+} catch (emailError) {
+  // Email failure must not affect the successfully saved booking.
+  console.error(
+    "Clinic appointment notification email failed:",
+    emailError,
+  );
+}
+
     return res.status(201).json({
       success: true,
       message: "Appointment request submitted successfully",
       data: {
         ...createdAppointment,
-        therapist_name: therapist.full_name,
+        therapist_name: therapist?.full_name ?? null,
         booking_access_token: token,
         token_expires_at: expiresAt,
       },
@@ -1287,6 +1319,5 @@ router.patch(
     }
   },
 );
-
 
 export default router;

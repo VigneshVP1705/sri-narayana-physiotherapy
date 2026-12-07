@@ -4,6 +4,12 @@ import { z } from "zod";
 export const createAppointmentSchema = z.object({
   patient_id: z.string().uuid("Invalid patient ID"),
 
+  therapist_id: z
+  .string()
+  .uuid("Invalid therapist ID")
+  .nullable()
+  .optional(),
+
   appointment_date: z
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/, "Invalid date format"),
