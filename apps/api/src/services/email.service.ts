@@ -1,21 +1,16 @@
 
-import nodemailer from "nodemailer";
+const BREVO_API_URL = "https://api.brevo.com/v3/smtp/email";
 
-const gmailUser = process.env.GMAIL_USER;
-const gmailAppPassword = process.env.GMAIL_APP_PASSWORD;
+const BREVO_API_KEY = process.env.BREVO_API_KEY;
+const BREVO_SENDER_EMAIL = process.env.BREVO_SENDER_EMAIL;
 
-const transporter =
-  gmailUser && gmailAppPassword
-    ? nodemailer.createTransport({
-        service: "gmail",
-        auth: {
-          user: gmailUser,
-          pass: gmailAppPassword,
-        },
-      })
-    : null;
+const CLINIC_NAME = "Sri Narayana Physiotherapy Clinic";
 
-interface AppointmentConfirmationEmail {
+interface EmailRecipient {
+  email: string;
+}
+
+interface AppointmentEmail {
   patientName: string;
   patientEmail: string;
   appointmentDate: string;
@@ -38,53 +33,102 @@ function escapeHtml(value: string): string {
   });
 }
 
- async function sendAppointmentConfirmationEmail(
-  appointment: AppointmentConfirmationEmail,
-): Promise<void> {
-  if (!transporter || !gmailUser) {
-    throw new Error("Gmail email service is not configured.");
-  }
-
-  const formattedDate = new Date(
-    `${appointment.appointmentDate}T00:00:00`,
-  ).toLocaleDateString("en-IN", {
+function formatAppointmentDate(date: string): string {
+  return new Date(`${date}T00:00:00`).toLocaleDateString("en-IN", {
     day: "2-digit",
     month: "long",
     year: "numeric",
   });
+}
 
-  const [hours, minutes] = appointment.appointmentTime.split(":").map(Number);
+function formatAppointmentTime(time: string): string {
+  const [hours, minutes] = time.split(":").map(Number);
 
-  const formattedTime = new Date(
-    2000, 0, 1, hours, minutes,
-  ).toLocaleTimeString("en-IN", {
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: true,
+  return new Date(2000, 0, 1, hours, minutes).toLocaleTimeString(
+    "en-IN",
+    {
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: true,
+    },
+  );
+}
+
+async function sendEmail(
+  to: EmailRecipient,
+  subject: string,
+  htmlContent: string,
+): Promise<void> {
+  if (!BREVO_API_KEY || !BREVO_SENDER_EMAIL) {
+    throw new Error("Brevo email service is not configured.");
+  }
+
+  const response = await fetch(BREVO_API_URL, {
+    method: "POST",
+    headers: {
+      "api-key": BREVO_API_KEY,
+      "Content-Type": "application/json",
+      Accept: "application/json",
+    },
+    body: JSON.stringify({
+      sender: {
+        name: CLINIC_NAME,
+        email: BREVO_SENDER_EMAIL,
+      },
+      to: [{ email: to.email }],
+      subject,
+      htmlContent,
+    }),
   });
 
-  await transporter.sendMail({
-    from: `"Sri Narayana Physiotherapy Clinic" <${gmailUser}>`,
-    to: appointment.patientEmail,
-    subject: "Your physiotherapy appointment is confirmed",
-    html: `
+  if (!response.ok) {
+    const errorBody = await response.text();
+
+    console.error("Brevo API error:", response.status, errorBody);
+
+    throw new Error(
+      `Brevo email delivery failed with status ${response.status}`,
+    );
+  }
+}
+
+async function sendAppointmentConfirmationEmail(
+  appointment: AppointmentEmail,
+): Promise<void> {
+  const formattedDate = formatAppointmentDate(
+    appointment.appointmentDate,
+  );
+
+  const formattedTime = formatAppointmentTime(
+    appointment.appointmentTime,
+  );
+
+  await sendEmail(
+    { email: appointment.patientEmail },
+    "Your physiotherapy appointment is confirmed",
+    `
       <div style="font-family:Arial,sans-serif;max-width:600px;margin:auto;color:#262626;line-height:1.6">
         <div style="background:#E30613;padding:24px;color:white">
-          <h2>Sri Narayana Physiotherapy Clinic</h2>
+          <h2>${CLINIC_NAME}</h2>
         </div>
+
         <div style="padding:28px;border:1px solid #eee">
           <h2>Hello ${escapeHtml(appointment.patientName)},</h2>
+
           <p>Your appointment has been confirmed. We look forward to seeing you.</p>
+
           <div style="background:#f8f7f5;padding:20px;border-radius:10px">
             <p><strong>Date:</strong> ${formattedDate}</p>
             <p><strong>Time:</strong> ${formattedTime}</p>
             <p><strong>Treatment:</strong> ${escapeHtml(appointment.reason || "Physiotherapy consultation")}</p>
+
             ${
               appointment.therapistName
                 ? `<p><strong>Therapist:</strong> ${escapeHtml(appointment.therapistName)}</p>`
                 : ""
             }
           </div>
+
           <p><strong>Location:</strong> Sothupakkam, Tamil Nadu</p>
           <p>Please arrive 5–10 minutes before your appointment.</p>
           <p>For changes or queries, contact us at <strong>8072 554 569</strong>.</p>
@@ -92,61 +136,39 @@ function escapeHtml(value: string): string {
         </div>
       </div>
     `,
-  });
+  );
 }
 
 export default sendAppointmentConfirmationEmail;
 
-interface NewAppointmentNotificationEmail {
-  patientName: string;
-  patientEmail: string;
-  appointmentDate: string;
-  appointmentTime: string;
-  reason?: string | null;
-  therapistName?: string | null;
-}
-
 export async function sendNewAppointmentNotificationEmail(
-  appointment: NewAppointmentNotificationEmail,
+  appointment: AppointmentEmail,
 ): Promise<void> {
   const clinicEmail = process.env.CLINIC_NOTIFICATION_EMAIL;
 
-  if (!transporter || !gmailUser || !clinicEmail) {
+  if (!clinicEmail) {
     throw new Error("Clinic notification email is not configured.");
   }
 
-  const formattedDate = new Date(
-    `${appointment.appointmentDate}T00:00:00`,
-  ).toLocaleDateString("en-IN", {
-    day: "2-digit",
-    month: "long",
-    year: "numeric",
-  });
+  const formattedDate = formatAppointmentDate(
+    appointment.appointmentDate,
+  );
 
-  const [hours, minutes] = appointment.appointmentTime
-    .split(":")
-    .map(Number);
-
-  const formattedTime = new Date(
-    2000, 0, 1, hours, minutes,
-  ).toLocaleTimeString("en-IN", {
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: true,
-  });
+  const formattedTime = formatAppointmentTime(
+    appointment.appointmentTime,
+  );
 
   const adminLoginUrl =
     "https://sri-narayana-physiotherapy-theta.vercel.app/admin/login";
 
-  await transporter.sendMail({
-    from: `"Sri Narayana Physiotherapy Clinic" <${gmailUser}>`,
-    to: clinicEmail,
-    subject: "New Appointment Request - Sri Narayana Physiotherapy Clinic",
-    html: `
+  await sendEmail(
+    { email: clinicEmail },
+    "New Appointment Request - Sri Narayana Physiotherapy Clinic",
+    `
       <div style="font-family:Arial,sans-serif;max-width:600px;margin:auto;color:#262626;line-height:1.6">
         <div style="background:#E30613;padding:24px;color:white">
           <h2>New Appointment Request</h2>
-          <p>Sri Narayana Physiotherapy Clinic</p>
+          <p>${CLINIC_NAME}</p>
         </div>
 
         <div style="padding:28px;border:1px solid #eee">
@@ -175,5 +197,5 @@ export async function sendNewAppointmentNotificationEmail(
         </div>
       </div>
     `,
-  });
+  );
 }
