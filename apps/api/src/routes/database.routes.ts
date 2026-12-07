@@ -1,4 +1,3 @@
-
 import { Router } from "express";
 import { pool } from "../config/database.js";
 
@@ -23,7 +22,7 @@ router.get("/health/db", async (_req, res) => {
 
     res.status(500).json({
       success: false,
-      message: error instanceof Error ? error.message : "Unknown database error",
+      message: "Database connection failed",
     });
   }
 });

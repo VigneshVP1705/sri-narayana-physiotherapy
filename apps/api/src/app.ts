@@ -20,11 +20,18 @@ app.use(helmet());
 const allowedOrigins = [
   "http://localhost:5173",
   "http://192.168.1.2:5173",
+  env.CLIENT_URL,
 ];
 
 app.use(
   cors({
-    origin: allowedOrigins,
+    origin: (origin, callback) => {
+      if (!origin || allowedOrigins.includes(origin)) {
+        return callback(null, true);
+      }
+
+      return callback(new Error("Not allowed by CORS"));
+    },
     credentials: true,
   })
 );
